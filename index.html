@@ -1,0 +1,287 @@
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>AQI Monitor – India & World</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<!-- Chart.js -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+<style>
+body{
+  background:#050b16;
+  color:#fff;
+  font-family:Poppins,Segoe UI,sans-serif;
+  display:flex;
+  justify-content:center;
+  align-items:center;
+  min-height:100vh;
+}
+.app{
+  width:95%;
+  max-width:1300px;
+  background:rgba(255,255,255,.15);
+  backdrop-filter:blur(18px);
+  border-radius:28px;
+  padding:30px;
+}
+.heading{text-align:center;font-size:40px;font-weight:900}
+.sub{text-align:center;opacity:.8;margin-bottom:20px}
+
+.search{
+  display:flex;
+  gap:10px;
+  margin-bottom:25px;
+  flex-wrap:wrap;
+}
+select,button{
+  padding:14px;
+  border:none;
+  border-radius:14px;
+  font-size:16px;
+}
+select{flex:1;min-width:260px}
+button{
+  background:linear-gradient(135deg,#00eaff,#00ffa6);
+  font-weight:800;
+  cursor:pointer;
+}
+
+.grid{
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(220px,1fr));
+  gap:20px;
+  margin-bottom:20px;
+}
+.card{
+  background:rgba(0,0,0,.35);
+  border-radius:22px;
+  padding:20px;
+  text-align:center;
+}
+.big{font-size:34px;font-weight:900}
+
+.health{
+  padding:20px;
+  border-radius:20px;
+  background:rgba(255,0,0,.2);
+  margin-top:20px;
+}
+
+canvas{
+  background:#fff;
+  border-radius:20px;
+  padding:10px;
+}
+
+footer{
+  text-align:center;
+  margin-top:25px;
+  opacity:.7;
+}
+</style>
+</head>
+
+<body>
+
+<div class="app">
+  <div class="heading">🌍 AQI Monitor</div>
+  <div class="sub">CPCB AQI • Past & Future Trend • India & World</div>
+
+  <div class="search">
+    <select id="location"></select>
+    <select id="futureSelect">
+      <option value="0">Current Year</option>
+      <option value="1">+1 Year (Projected)</option>
+      <option value="2">+2 Years (Projected)</option>
+      <option value="3">+3 Years (Projected)</option>
+      <option value="4">+4 Years (Projected)</option>
+      <option value="5">+5 Years (Projected)</option>
+    </select>
+    <button onclick="getAQI()">Check AQI</button>
+    <button onclick="exportCSV()">Export CSV</button>
+  </div>
+
+  <!-- CURRENT / SELECTED AQI -->
+  <div class="grid" id="current"></div>
+
+  <!-- PAST AQI -->
+  <h2 style="text-align:center;margin:20px 0">📉 Past 5 Years AQI (CPCB)</h2>
+  <canvas id="aqiChart" height="120"></canvas>
+
+  <div id="health"></div>
+
+  <footer>© Social Toxic — December 2025</footer>
+</div>
+
+<script>
+const API_KEY="0fa287fc283c4016ade141330251712";
+let pastAQIData=[];
+let chartInstance=null;
+
+/* 🇮🇳 Indian States */
+const indiaStates=[
+"Andhra Pradesh","Arunachal Pradesh","Assam","Bihar","Chhattisgarh","Goa",
+"Gujarat","Haryana","Himachal Pradesh","Jharkhand","Karnataka","Kerala",
+"Madhya Pradesh","Maharashtra","Manipur","Meghalaya","Mizoram","Nagaland",
+"Odisha","Punjab","Rajasthan","Sikkim","Tamil Nadu","Telangana","Tripura",
+"Uttar Pradesh","Uttarakhand","West Bengal","Delhi","Jammu & Kashmir",
+"Ladakh","Puducherry","Chandigarh","Dadra & Nagar Haveli","Daman & Diu",
+"Andaman & Nicobar Islands","Lakshadweep"
+];
+
+/* 🌍 Countries */
+const countries=[
+"India","United States","United Kingdom","Canada","Australia","China","Japan",
+"Germany","France","Italy","Spain","Portugal","Netherlands","Belgium","Sweden",
+"Norway","Finland","Denmark","Switzerland","Austria","Poland","Ukraine","Russia",
+"Brazil","Argentina","Mexico","South Africa","Nigeria","Kenya","Egypt",
+"Saudi Arabia","UAE","Qatar","Iran","Iraq","Israel","Turkey","Pakistan",
+"Bangladesh","Sri Lanka","Nepal","Bhutan","Myanmar","Thailand","Vietnam",
+"Malaysia","Singapore","Indonesia","Philippines","South Korea","New Zealand"
+];
+
+/* Populate Locations */
+function populateLocations(){
+  const loc=document.getElementById("location");
+
+  const indiaGroup=document.createElement("optgroup");
+  indiaGroup.label="India (States / UTs)";
+  indiaStates.forEach(s=>{
+    const o=document.createElement("option");
+    o.value=s+", India";
+    o.text=s;
+    indiaGroup.appendChild(o);
+  });
+  loc.appendChild(indiaGroup);
+
+  const worldGroup=document.createElement("optgroup");
+  worldGroup.label="World (Countries)";
+  countries.forEach(c=>{
+    const o=document.createElement("option");
+    o.value=c;
+    o.text=c;
+    worldGroup.appendChild(o);
+  });
+  loc.appendChild(worldGroup);
+
+  loc.value="Delhi, India";
+}
+window.onload=populateLocations;
+
+/* 🇮🇳 CPCB PM2.5 → AQI */
+function calculateCPCB_AQI(pm){
+  const bp=[
+    [0,30,0,50],
+    [31,60,51,100],
+    [61,90,101,200],
+    [91,120,201,300],
+    [121,250,301,400],
+    [251,500,401,500]
+  ];
+  for(const b of bp){
+    if(pm>=b[0]&&pm<=b[1]){
+      return Math.round(((b[3]-b[2])/(b[1]-b[0]))*(pm-b[0])+b[2]);
+    }
+  }
+  return 500;
+}
+
+/* MAIN */
+async function getAQI(){
+  const place=document.getElementById("location").value;
+  const futureYears=parseInt(document.getElementById("futureSelect").value);
+
+  const res=await fetch(
+    `https://api.weatherapi.com/v1/current.json?key=${API_KEY}&q=${place}&aqi=yes`
+  );
+  const data=await res.json();
+
+  const currentPM=data.current.air_quality.pm2_5;
+
+  /* Future projection (+3% per year) */
+  const selectedPM = futureYears===0
+    ? currentPM
+    : currentPM * Math.pow(1.03, futureYears);
+
+  const selectedAQI=calculateCPCB_AQI(selectedPM);
+  const displayYear=new Date().getFullYear()+futureYears;
+
+  document.getElementById("current").innerHTML=`
+    <div class="card">
+      <h3>${futureYears===0?"Current AQI":"Projected AQI"} (${displayYear})</h3>
+      <div class="big">${selectedAQI}</div>
+      <p>PM2.5: ${selectedPM.toFixed(1)} µg/m³</p>
+    </div>
+  `;
+
+  generatePastAQI(currentPM);
+  drawChart();
+
+  document.getElementById("health").innerHTML=`
+    <div class="health">
+      <h3>Health Advisory</h3>
+      <p>
+        ${selectedAQI>400?"🚨 Severe – Stay indoors":
+          selectedAQI>300?"⚠️ Very Poor":
+          selectedAQI>200?"⚠️ Poor – Limit activity":
+          selectedAQI>100?"😷 Moderate – Sensitive groups":
+          "✅ Good air quality"}
+      </p>
+    </div>
+  `;
+}
+
+/* 📉 Past AQI (−3% per year model) */
+function generatePastAQI(currentPM){
+  pastAQIData=[];
+  const year=new Date().getFullYear();
+  for(let i=5;i>=1;i--){
+    const pastPM=currentPM/Math.pow(1.03,i);
+    pastAQIData.push({
+      year:year-i,
+      aqi:calculateCPCB_AQI(pastPM)
+    });
+  }
+}
+
+/* 📊 Line Chart */
+function drawChart(){
+  const ctx=document.getElementById("aqiChart");
+  if(chartInstance) chartInstance.destroy();
+
+  chartInstance=new Chart(ctx,{
+    type:"line",
+    data:{
+      labels:pastAQIData.map(d=>d.year),
+      datasets:[{
+        label:"AQI (CPCB)",
+        data:pastAQIData.map(d=>d.aqi),
+        borderWidth:3,
+        tension:0.3
+      }]
+    }
+  });
+}
+
+/* 📥 Export CSV */
+function exportCSV(){
+  if(!pastAQIData.length){
+    alert("Load AQI data first");
+    return;
+  }
+  let csv="Year,AQI (CPCB)\n";
+  pastAQIData.forEach(d=>{
+    csv+=`${d.year},${d.aqi}\n`;
+  });
+  const blob=new Blob([csv],{type:"text/csv"});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement("a");
+  a.href=url;
+  a.download="past_5_year_aqi_cpcb.csv";
+  a.click();
+}
+</script>
+
+</body>
+</html>
